@@ -54,3 +54,11 @@ Bỏ: thời lượng, 720p/1080p, kiểu ghép 2 ảnh, % tiến độ. `/cance
   rồi mới gửi.
 - **File gốc có khi chưa sẵn ngay khi ảnh về** (gặp 1 lần trong ~20 ảnh, 30 giây sau bấm lại thì có): bot báo "không còn / đã bị hủy" y như mất thật → bấm lại tối đa 4 lần.
 - Tắt ngang lúc đang vẽ: lần chạy sau nhận luôn ảnh đó, không vẽ lại.
+
+## Bot tự đoán "sửa ảnh" (đo thật 28/12)
+- Prompt không có ảnh ref mà chứa từ khoá sửa → bot không vẽ, trả lời "Hãy gửi ảnh cần chỉnh sửa. Bot đã giữ yêu cầu của bạn.".
+- Bot bỏ dấu rồi dò nguyên từ, nên "them" (tiếng Anh) bị hiểu là "thêm". Đã gặp: them, add, edit, change, replace, remove, sua, doi, xoa,
+  thay, chinh. Danh sách có thể chưa đủ.
+- Có "Generate an image" hoặc "Tạo ảnh" ở đầu thì bot luôn tạo mới, kể cả khi đủ mọi từ khoá trên ("Create a new image" thì không).
+  Vì vậy driver mở đầu prompt không ref bằng `CREATE_PREFIX`. Có ref thì giữ nguyên prompt.
+- "❌ Hệ thống phản hồi chậm. Vui lòng thử lại sau." = máy chủ bot hết 120 giây mà chưa xong → lỗi thử lại được.

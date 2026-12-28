@@ -9,6 +9,7 @@ import copy
 import io
 import re
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
@@ -16,6 +17,7 @@ from typing import Callable, Optional
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
+from gpttele.bot_driver import CREATE_PREFIX
 from gpttele.chat import BotMessage, ChatEvent
 
 KEYBOARD = ["💬 Chat & Giải Đáp", "🖼️ Tạo Ảnh", "👤 Xem tài khoản"]
@@ -33,6 +35,10 @@ REFS = "📎 Đã nhận {n} ảnh tham chiếu. Bạn có thể gửi thêm ả
 TOO_MANY = "Mỗi yêu cầu nhận tối đa 5 ảnh. Bot sẽ dùng các ảnh đầu tiên đã nhận."
 RENDER_ERROR = "Không thể xử lý yêu cầu lúc này. Vui lòng thử lại sau hoặc báo quản trị viên."
 WRONG_MODE = "Bạn đang ở Chat & Giải Đáp. Hãy bấm Tạo Ảnh để tạo hoặc chỉnh sửa ảnh."
+NEEDS_IMAGE = "Hãy gửi ảnh cần chỉnh sửa. Bot đã giữ yêu cầu của bạn."  # từ 28/12/2026
+# Bot bỏ dấu rồi dò nguyên từ: "them" (tiếng Anh) = "thêm". Đo thật 28/12, chưa chắc đủ danh sách.
+EDIT_WORDS = re.compile(r"\b(them|add|edit|change|replace|remove|sua|doi|xoa|thay|chinh)\b")
+CREATE_WORDS = re.compile(r"\b(tao anh|generate an image)\b")
 CANCELLED = "✅ Đã bỏ ảnh và yêu cầu đang chờ. Chức năng đã chọn vẫn được giữ."
 MAINTENANCE = "🛠 Bot đang tạm bảo trì để nâng cấp hệ thống. Vui lòng quay lại sau ít phút nhé!"
 STATUS_ACTIVE = ("👑 THÔNG TIN TÀI KHOẢN & HẠN SỬ DỤNG\n\n🆔 ID Telegram: 100200300\n✅ Trạng thái: Đã gia hạn (Còn hạn sử "
@@ -53,10 +59,16 @@ def png_bytes(size: tuple[int, int], prompt: str = "", fmt: str = "PNG") -> byte
     return buf.getvalue()
 
 
+def wants_edit(text: str) -> bool:
+    plain = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    plain = "".join(ch for ch in plain if not unicodedata.combining(ch))
+    return bool(EDIT_WORDS.search(plain)) and not CREATE_WORDS.search(plain)
+
+
 def prompt_of(path: Path | str | bytes) -> str:
     """Phần prompt gốc (không gồm câu tỷ lệ) mà bot giả đã vẽ ra ảnh này."""
     with Image.open(io.BytesIO(path) if isinstance(path, bytes) else path) as im:
-        return im.info.get("prompt", "").split("\n\nOutput image must be")[0]
+        return im.info.get("prompt", "").split("\n\nOutput image must be")[0].removeprefix(CREATE_PREFIX)
 
 
 @dataclass
@@ -188,6 +200,9 @@ class FakeChat:
     def _prompt(self, text: str) -> None:
         if self.mode != "image":
             self._later(lambda: self.bot_says(WRONG_MODE))
+            return
+        if not self.refs and wants_edit(text):
+            self._later(lambda: self.bot_says(NEEDS_IMAGE))
             return
         self.prompts.append((text, len(self.refs)))
         self.refs = []

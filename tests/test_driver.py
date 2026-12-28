@@ -10,8 +10,8 @@ from PIL import Image
 import fake_bot as fb
 from fake_bot import FakeChat, Scenario, prompt_of
 from gpttele.bot_driver import (
-    TEXT_LIMIT, AccountExpired, BotMaintenance, BotRestarting, JobParams, JobState, PolicyViolation, RetryableError, Timing,
-    check_status, classify, clip_prompt, compose_prompt, find_button, find_orphan_outcome, hours_left, is_result,
+    CREATE_PREFIX, TEXT_LIMIT, AccountExpired, BotMaintenance, BotRestarting, JobParams, JobState, PolicyViolation, RetryableError,
+    Timing, check_status, classify, clip_prompt, compose_prompt, find_button, find_orphan_outcome, hours_left, is_result,
     is_selected, nearest_button, norm, received_count, run_job,
 )
 from gpttele.chat import BotMessage
@@ -30,9 +30,11 @@ REAL_TEXTS = {
     "Đang gửi 1 file gốc không nén…": "original",
     fb.WRONG_MODE: "wrong_mode",
     fb.CANCELLED: "cancelled",
+    fb.NEEDS_IMAGE: "needs_image",
     fb.STATUS_ACTIVE: "status",
     fb.EXPIRED: "expired",
     fb.RENDER_ERROR: "error",
+    "❌ Hệ thống phản hồi chậm. Vui lòng thử lại sau.": "error",
     fb.MAINTENANCE: "maintenance",
     fb.POLICY: "policy",
     fb.RESTARTING: "restarting",
@@ -66,15 +68,18 @@ def test_only_result_images_count() -> None:
 
 def test_prompt_always_keeps_the_aspect_sentence() -> None:
     p = compose_prompt("a cat", "9:16", False)
-    assert p == "a cat\n\nOutput image must be exactly 9:16 vertical portrait aspect ratio (1080x1920)."
+    assert p == f"{CREATE_PREFIX}a cat\n\nOutput image must be exactly 9:16 vertical portrait aspect ratio (1080x1920)."
     assert "regardless of the reference image size" in compose_prompt("a cat", "9:16", True)
     assert "16:9 horizontal landscape aspect ratio (1920x1080)" in compose_prompt("x", "16:9", False)
     assert "1:1 square" in compose_prompt("x", "1:1", False) and "(1080x1350)" in compose_prompt("x", "4:5", False)
     for text in ("word " * 3000, "🎨" * 5000):  # emoji = 2 đơn vị UTF-16 của Telegram
+        plain = compose_prompt(text, "9:16", False)
+        assert len(plain.encode("utf-16-le")) // 2 <= TEXT_LIMIT and plain.endswith("(1080x1920).")
         long = compose_prompt(text, "9:16", True)
         assert len(long.encode("utf-16-le")) // 2 <= TEXT_LIMIT and long.endswith("reference image size.")
     assert clip_prompt("word " * 1000).endswith("word")
-    assert compose_prompt("/huy everything", "1:1", False).startswith("huy everything")  # không thành lệnh của bot
+    # "/..." không thành lệnh của bot
+    assert compose_prompt("/huy everything", "1:1", False).startswith(f"{CREATE_PREFIX}huy everything")
 
 
 def _p(tmp_path: Path, prompt: str = "a red cube", **kw) -> JobParams:
@@ -300,3 +305,24 @@ async def test_endless_foreign_queue_requeues_the_job(tmp_path: Path) -> None:
     with pytest.raises(BotRestarting) as ei:
         await run_job(chat, _p(tmp_path), timing=Timing(ui=1, image=0.3, poll=0.05))
     assert ei.value.kind == "busy" and not chat.prompts
+
+
+# ------------------------------------------------- bot tưởng prompt là yêu cầu sửa ảnh
+@pytest.mark.parametrize("prompt", ["a cat looks at them", "Do not add any text", "thêm một con mèo"])
+async def test_edit_like_words_still_create_a_new_image(tmp_path: Path, prompt: str) -> None:
+    res = await run_job(FakeChat(), _p(tmp_path, prompt), timing=FAST)
+    assert prompt_of(res.path) == prompt
+
+
+def test_create_prefix_only_without_refs() -> None:
+    assert compose_prompt("a cat", "1:1", False).startswith(f"{CREATE_PREFIX}a cat")
+    assert compose_prompt("replace the bag", "1:1", True).startswith("replace the bag")  # có ảnh ref: đúng là sửa
+
+
+async def test_needs_image_reply_fails_fast(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fb, "wants_edit", lambda text: True)
+    chat, state, started = FakeChat(), JobState(), time.monotonic()
+    with pytest.raises(RetryableError) as ei:
+        await run_job(chat, _p(tmp_path), timing=Timing(ui=5, image=5, poll=0.05), state=state)
+    assert ei.value.kind == "edit_mode" and not state.orphaned and time.monotonic() - started < 2
+    assert (await find_orphan_outcome(chat, state.render_baseline, since=time.time()))[0] == "ended"

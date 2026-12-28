@@ -14,6 +14,7 @@ import pytest
 import uvicorn
 
 from fake_bot import Scenario, prompt_of
+from gpttele.bot_driver import CREATE_PREFIX
 from gpttele.app import build_app
 from gpttele.config import Settings
 from gpttele.db import DB
@@ -131,5 +132,5 @@ async def test_reelfb_image_service(settings: Settings, image: Path, tmp_path: P
         await svc.generate_single_image("scene one", a)
         await svc.generate_single_image("scene two", b, str(image))
         assert a.stat().st_size > 1024 and b.stat().st_size > 1024
-        assert [(p.split("\n")[0], n) for p, n in f.chats["acc1"].prompts] == [("scene one", 0), ("scene two", 1)]
+        assert [(p.split("\n")[0], n) for p, n in f.chats["acc1"].prompts] == [(f"{CREATE_PREFIX}scene one", 0), ("scene two", 1)]
         assert (await step2.ImageService.check_gpti2_balance("bat-ky", base))["unlimited"] is True

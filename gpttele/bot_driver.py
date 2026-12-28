@@ -4,7 +4,8 @@ Luồng (quan sát thật 2026-12-26):
   1. nhắn "🖼️ Tạo Ảnh" (nút bàn phím) → tin "Tỷ lệ khung hình đang chọn: Dọc 9:16" + nút 9:16 | 16:9 | 1:1.
      Nút đang chọn có "✓"; bấm → bot sửa tin đó. Bot nhớ chế độ; ở mục Chat thì prompt chỉ nhận lời nhắc.
   2. (nếu có) gửi 1–5 ảnh không chú thích → "📎 Đã nhận N ảnh tham chiếu..."
-  3. nhắn prompt → "🖼️ Đang tạo ảnh theo yêu cầu của bạn…" (không có %)
+  3. nhắn prompt (không có ảnh ref thì mở đầu bằng CREATE_PREFIX, kẻo bot tưởng là yêu cầu sửa ảnh)
+     → "🖼️ Đang tạo ảnh theo yêu cầu của bạn…" (không có %)
   4. bot gửi ảnh "✨ Ảnh đã hoàn tất." + nút "📥 Tải file gốc không nén", rồi xoá tin "Đang tạo ảnh".
      Lỗi: gửi "Không thể xử lý yêu cầu lúc này..." và xoá tin "Đang tạo ảnh".
   5. bấm nút file gốc → bot gửi file PNG "📥 File gốc không nén."
@@ -30,6 +31,9 @@ from gpttele.images import BrokenImage, aspect_ok, finalize, parse_aspect
 log = logging.getLogger("gpttele.driver")
 
 TEXT_LIMIT = 4000  # Telegram tách tin quá 4096 ký tự thành 2 tin → bot vẽ 2 ảnh
+# Không có ảnh ref mà prompt chứa từ "sửa ảnh" thì bot đòi gửi ảnh thay vì vẽ. Bot bỏ dấu rồi dò từ, nên dính cả từ
+# tiếng Anh thường gặp: "them" (= thêm), add, change, replace, remove. Mở đầu bằng câu này thì bot luôn tạo ảnh mới.
+CREATE_PREFIX = "Generate an image: "
 MENU_IMAGE = "🖼️ Tạo Ảnh"  # dùng khi không đọc được bàn phím của bot
 
 
@@ -102,7 +106,7 @@ _RESET = ("reset mạng", "gửi lại giúp", "tác vụ chưa hoàn thành")
 _EXPIRED = ("chưa đăng ký gia hạn", "chưa gia hạn", "đã hết hạn", "hết hạn sử dụng", "vui lòng gia hạn")
 _POLICY = ("vi phạm", "kiểm duyệt", "chính sách nội dung", "nội dung không phù hợp", "nội dung bị từ chối")
 _ERROR = ("không thể xử lý", "lỗi", "thất bại", "không thể tạo", "không tạo được", "không hoàn tất", "báo quản trị viên",
-          "failed", "error", "timeout")
+          "hệ thống phản hồi chậm", "failed", "error", "timeout")
 
 
 def received_count(text: str) -> Optional[int]:
@@ -114,8 +118,8 @@ def received_count(text: str) -> Optional[int]:
 def classify(text: str) -> Optional[str]:
     """Phân loại 1 tin chữ của bot.
 
-    Trả về: menu | refs | working | done | original | original_gone | wrong_mode | cancelled | status | back_online
-            | expired | restarting | reset | maintenance | policy | error | None
+    Trả về: menu | refs | working | done | original | original_gone | wrong_mode | needs_image | cancelled | status
+            | back_online | expired | restarting | reset | maintenance | policy | error | None
     """
     t = norm(text)
     if not t:
@@ -133,6 +137,8 @@ def classify(text: str) -> Optional[str]:
         return "original_gone" if "hết hạn" in t or "không còn" in t or "bị hủy" in t else "original"
     if "bạn đang ở" in t and "tạo ảnh" in t:
         return "wrong_mode"
+    if "gửi ảnh cần chỉnh sửa" in t:
+        return "needs_image"
     if "đã bỏ ảnh và yêu cầu" in t or "đã hủy yêu cầu" in t or "đã huỷ yêu cầu" in t:
         return "cancelled"
     if "thông tin tài khoản" in t or "trạng thái:" in t:
@@ -202,7 +208,8 @@ def compose_prompt(prompt: str, aspect: str, has_refs: bool) -> str:
     """Prompt gửi cho bot: chừa chỗ cho câu tỷ lệ trước khi cắt, để câu đó không bao giờ bị mất."""
     sentence = aspect_sentence(aspect, has_refs)
     body = prompt.strip().lstrip("/").strip()  # "/..." sẽ bị bot hiểu là lệnh
-    return f"{clip_prompt(body, TEXT_LIMIT - len(sentence) - 2)}\n\n{sentence}"
+    prefix = "" if has_refs else CREATE_PREFIX  # có ảnh ref thì "sửa ảnh" là đúng ý
+    return f"{prefix}{clip_prompt(body, TEXT_LIMIT - len(prefix) - len(sentence) - 2)}\n\n{sentence}"
 
 
 def nearest_button(aspect: str) -> str:
@@ -357,6 +364,8 @@ def _bot_queue(messages: list[BotMessage], max_age: float, now: float) -> tuple[
             working = working or fresh
         elif cls == "refs":
             refs = True
+        elif cls == "needs_image":  # bot giữ prompt đó để chờ ảnh → cũng phải /huy trước job mới
+            pending, refs = max(0, pending - 1), True
         elif cls == "cancelled":
             pending, refs = 0, False
         elif is_result(msg) or cls in ("error", "policy", "wrong_mode") or (cls is None and msg.text):
@@ -481,6 +490,9 @@ async def _wait_result(chat: BotChat, baseline: int, t: Timing, state: JobState,
             if cls == "wrong_mode":
                 state.render_ended = True
                 raise RetryableError(f"Bot không ở mục Tạo Ảnh: {msg.text[:200]}", kind="wrong_mode")
+            if cls == "needs_image":
+                state.render_ended = True
+                raise RetryableError(f"Bot tưởng prompt là yêu cầu sửa ảnh: {msg.text[:200]}", kind="edit_mode")
             if cls == "policy":
                 state.render_ended = True
                 raise PolicyViolation(f"Bot từ chối nội dung: {msg.text[:300]}")
@@ -652,7 +664,7 @@ async def find_orphan_outcome(chat: BotChat, baseline: int, *, since: float, can
         cls = classify(msg.text)
         if cls == "working":
             working = True
-        elif cls in ("error", "policy", "wrong_mode"):
+        elif cls in ("error", "policy", "wrong_mode", "needs_image"):
             failed = True
     if working:
         return "pending", None
