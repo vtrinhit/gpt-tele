@@ -25,6 +25,7 @@ from gpttele.bot_driver import (
     human_delay,
     run_job,
     send_cancel,
+    shorten_prompt,
     wait_idle,
 )
 from gpttele import disk
@@ -353,7 +354,12 @@ class AccountWorker:
         assert self.chat is not None
         job_id = job["id"]
         log.info("[%s] %s bắt đầu (lượt %d): %s", self.name, job_id, job["attempts"], job["prompt"][:60])
-        params = JobParams(prompt=job["prompt"], aspect=job["aspect"], output_path=job["output_path"],
+        prompt = job["prompt"]
+        if job["slow"]:
+            prompt = shorten_prompt(prompt)  # gửi lại y nguyên thì bot thường lại kẹt đủ 120 giây
+            log.info("[%s] %s bot từng phản hồi chậm với prompt này, gửi bản rút gọn (%d → %d ký tự)", self.name, job_id,
+                     len(job["prompt"]), len(prompt))
+        params = JobParams(prompt=prompt, aspect=job["aspect"], output_path=job["output_path"],
                            images=job_images(job))
 
         def on_stage(stage: str, progress: float) -> None:
@@ -513,6 +519,8 @@ class AccountWorker:
             self._cooldown(self.settings.network_cooldown, f"Mất kết nối: {msg}")
         else:
             kind = exc.kind if isinstance(exc, DriverError) else "unknown"
+            if kind == "bot_slow":
+                self.db.mark_slow(job_id)
             if not isinstance(exc, RetryableError):
                 log.exception("[%s] %s lỗi không lường trước", self.name, job_id, exc_info=exc)
             if int(job["attempts"]) >= self.settings.max_attempts:

@@ -111,6 +111,7 @@ POST /image/jobs
 | Tình huống | GPTTele làm gì |
 |---|---|
 | Bot báo "Không thể xử lý yêu cầu lúc này" | Bot dùng chung câu này cho cả lỗi máy chủ lẫn prompt bị từ chối. Thử tối đa 3 lượt rồi `failed`. 3 lỗi liên tiếp thì tài khoản nghỉ 30 giây, 1 phút, 2 phút... (tối đa 5 phút) để hàng đợi không bị đốt hết |
+| Bot báo "Hệ thống phản hồi chậm" (sau đúng 120 giây) | Hay gặp với prompt tả nhiều người rất kỹ, gửi lại y nguyên thường kẹt tiếp. Lượt 1 gửi nguyên văn, từ lượt 2 tự rút gọn còn khoảng 650 ký tự: giữ bối cảnh và nhân vật chính, bớt chi tiết ngoại hình, trang phục |
 | Ảnh sai tỷ lệ hoặc hỏng | Vẽ lại, tối đa 3 lượt |
 | Quá 4 phút chưa có ảnh (`GPTTELE_IMAGE_TIMEOUT`) | Gửi `/huy` rồi thử lại. Nếu ảnh vẫn về muộn thì dùng luôn |
 | Job bị huỷ khi bot đang vẽ | Gửi `/huy`, chờ bot dừng hẳn mới nhận job mới, để ảnh không bị gán nhầm job |

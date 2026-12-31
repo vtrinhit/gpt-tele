@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 """
 
 # Cột thêm sau bản đầu: {"jobs": {"tên_cột": "KIỂU"}}. DB cũ được ALTER khi mở.
-_MIGRATIONS: dict[str, dict[str, str]] = {}
+_MIGRATIONS: dict[str, dict[str, str]] = {"jobs": {"slow": "INTEGER NOT NULL DEFAULT 0"}}
 
 
 def job_images(job: dict) -> list[str]:
@@ -193,6 +193,10 @@ class DB:
                 self._conn.execute("ROLLBACK")
                 raise
         return self.get_job(row["id"]) if row else None
+
+    def mark_slow(self, job_id: str) -> None:
+        """Bot đã "phản hồi chậm" với prompt này → các lượt sau gửi bản ngắn, kể cả khi giữa chừng gặp lỗi khác."""
+        self._exec("UPDATE jobs SET slow = 1 WHERE id = ?", (job_id,))
 
     def claim_specific(self, job_id: str, account: str) -> bool:
         """Nhận đúng 1 job đang queued (dùng khi ảnh về muộn của chính job đó tới nơi). Không tính thêm lượt."""

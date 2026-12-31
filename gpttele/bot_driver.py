@@ -8,6 +8,7 @@ Luồng (quan sát thật 2026-12-26):
      → "🖼️ Đang tạo ảnh theo yêu cầu của bạn…" (không có %)
   4. bot gửi ảnh "✨ Ảnh đã hoàn tất." + nút "📥 Tải file gốc không nén", rồi xoá tin "Đang tạo ảnh".
      Lỗi: gửi "Không thể xử lý yêu cầu lúc này..." và xoá tin "Đang tạo ảnh".
+     Sau đúng 120 giây chưa xong: "Hệ thống phản hồi chậm", thường do nội dung prompt (xem shorten_prompt).
   5. bấm nút file gốc → bot gửi file PNG "📥 File gốc không nén."
 
 Nút tỷ lệ gần như vô tác dụng (0/11 ảnh đúng 9:16), nên tỷ lệ được ghi vào cuối prompt (đúng 8/8).
@@ -189,6 +190,42 @@ def clip_prompt(prompt: str, limit: int = TEXT_LIMIT) -> str:
     if space >= len(cut) - 200:
         cut = cut[:space]
     return cut.rstrip()
+
+
+# Bot tự bỏ cuộc sau đúng 120 giây ("Hệ thống phản hồi chậm") với một số prompt tả nhiều người rất kỹ; bot không nói lý do.
+# Đo thật 31/12/2026 trên các prompt hay kẹt nhất: nguyên văn thường kẹt lại, rút còn ~1.000 ký tự vẫn có thể kẹt, còn
+# 350–700 ký tự thì ra ảnh 15/15 lần. Không chỉ do dài: prompt phong cảnh 3.351 ký tự vẫn ra ảnh. Bỏ các câu "no children",
+# "over 18" không giúp gì.
+SHORT_LIMIT = 650
+_TEXT_RULE = re.compile(r"\b(?:text|captions?|subtitles?|logos?|watermarks?)\b", re.I)
+_NO_TEXT = " No text, captions, logos or watermarks."
+
+
+def _cut_clause(sentence: str, limit: int) -> str:
+    """Phần đầu của câu, cắt ở dấu phẩy / chấm phẩy (không có thì ở khoảng trắng)."""
+    if len(sentence) <= limit:
+        return sentence
+    head = sentence[:limit]
+    end = max(head.rfind(", "), head.rfind("; "))
+    if end < limit // 3:
+        end = head.rfind(" ")
+    return head[: end if end > 0 else limit].rstrip(" ,;:") + "."
+
+
+def shorten_prompt(prompt: str) -> str:
+    """Bản ngắn để gửi lại sau khi bot "phản hồi chậm": giữ phần đầu của từng câu, nên còn bối cảnh và các nhân vật
+    chính, chỉ bớt phần tả chi tiết. Câu quá SHORT_LIMIT thì bỏ."""
+    if len(prompt) <= SHORT_LIMIT:
+        return prompt
+    out = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", prompt.strip()):
+        part = _cut_clause(sentence, 110)
+        if out and len(out) + 1 + len(part) > SHORT_LIMIT:
+            break
+        out = f"{out} {part}".strip()
+    if _TEXT_RULE.search(prompt) and not _TEXT_RULE.search(out):
+        out += _NO_TEXT
+    return out
 
 
 def aspect_sentence(aspect: str, has_refs: bool) -> str:
@@ -499,7 +536,8 @@ async def _wait_result(chat: BotChat, baseline: int, t: Timing, state: JobState,
             if cls == "error":
                 # Tin "Đang tạo ảnh" còn đó thì có thể bot vẫn đang vẽ → để worker /huy.
                 state.render_ended = await _working_gone(chat, working)
-                raise RetryableError(f"Bot báo lỗi: {msg.text[:300]}", kind="bot_error")
+                slow = "phản hồi chậm" in norm(msg.text)
+                raise RetryableError(f"Bot báo lỗi: {msg.text[:300]}", kind="bot_slow" if slow else "bot_error")
             _raise_common(msg, cls)
             if cls is None and msg.text:
                 log.info("Tin lạ của bot khi chờ ảnh: %s", msg.text[:300])

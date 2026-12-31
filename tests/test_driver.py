@@ -12,7 +12,7 @@ from fake_bot import FakeChat, Scenario, prompt_of
 from gpttele.bot_driver import (
     CREATE_PREFIX, TEXT_LIMIT, AccountExpired, BotMaintenance, BotRestarting, JobParams, JobState, PolicyViolation, RetryableError,
     Timing, check_status, classify, clip_prompt, compose_prompt, find_button, find_orphan_outcome, hours_left, is_result,
-    is_selected, nearest_button, norm, received_count, run_job,
+    is_selected, nearest_button, norm, received_count, run_job, shorten_prompt,
 )
 from gpttele.chat import BotMessage
 
@@ -34,7 +34,7 @@ REAL_TEXTS = {
     fb.STATUS_ACTIVE: "status",
     fb.EXPIRED: "expired",
     fb.RENDER_ERROR: "error",
-    "❌ Hệ thống phản hồi chậm. Vui lòng thử lại sau.": "error",
+    fb.SLOW_ERROR: "error",
     fb.MAINTENANCE: "maintenance",
     fb.POLICY: "policy",
     fb.RESTARTING: "restarting",
@@ -150,6 +150,7 @@ async def test_broken_image_is_retryable(tmp_path: Path, monkeypatch: pytest.Mon
 async def test_errors(tmp_path: Path) -> None:
     cases = [
         (Scenario(render="error"), RetryableError, "bot_error", False),
+        (Scenario(render="slow"), RetryableError, "bot_slow", False),
         (Scenario(render="error_running", work=0.3), RetryableError, "bot_error", True),  # tin "Đang tạo" còn đó → cần /huy
         (Scenario(render="vanish"), RetryableError, "bot_error", False),
         (Scenario(render="silent"), RetryableError, "timeout", True),
@@ -326,3 +327,21 @@ async def test_needs_image_reply_fails_fast(tmp_path: Path, monkeypatch: pytest.
         await run_job(chat, _p(tmp_path), timing=Timing(ui=5, image=5, poll=0.05), state=state)
     assert ei.value.kind == "edit_mode" and not state.orphaned and time.monotonic() - started < 2
     assert (await find_orphan_outcome(chat, state.render_baseline, since=time.time()))[0] == "ended"
+
+
+# ------------------------------------------------- bot báo "phản hồi chậm": gửi lại bản ngắn
+def test_shorten_keeps_the_scene_and_every_character() -> None:
+    detail = ", with warm olive skin, deep brown eyes, long dark wavy hair and a very carefully described linen outfit"
+    text = (f"A wedding dinner in a vineyard hall{detail}. Stage the confrontation: Luciana, a woman of 59{detail}. "
+            f"Clara, her adult daughter{detail}. Marcelo, the groom{detail}. " + f"Guests watch{detail}. " * 20
+            + "No captions or watermarks.")
+    out = shorten_prompt(text)
+    assert all(w in out for w in ("wedding dinner", "confrontation", "Luciana", "Clara", "Marcelo"))
+    assert "linen outfit" not in out and out.endswith("No text, captions, logos or watermarks.") and len(out) < 700
+
+
+def test_shorten_edge_cases() -> None:
+    assert shorten_prompt("A short prompt, clearly fine.") == "A short prompt, clearly fine."
+    assert 0 < len(shorten_prompt("word " * 800)) <= 650  # không có dấu câu nào
+    assert 0 < len(shorten_prompt("x" * 3000)) <= 650
+    assert "watermarks" not in shorten_prompt("A cat sits. " * 200)  # prompt không cấm chữ thì không tự thêm

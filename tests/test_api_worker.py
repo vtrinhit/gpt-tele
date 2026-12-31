@@ -292,3 +292,25 @@ async def test_success_resets_error_counters(settings: Settings) -> None:
     async with running(settings, f) as (client, _):
         for p in ("a", "b"):
             assert (await wait_status(client, await post(client, p)))["attempts"] == 3
+
+
+async def test_slow_prompt_is_shortened_from_the_second_attempt(settings: Settings) -> None:
+    """Bot kẹt đúng 120 giây với một số prompt; gửi lại y nguyên thì thường kẹt tiếp."""
+    settings.ui_fail_cooldown = 30.0  # lỗi này là do prompt, tài khoản không phải nghỉ
+    prompt = "A tense dinner, a woman in red. " + "Candles glow softly. " * 100
+    # Lỗi khác xen giữa không được làm tool quay lại bản dài.
+    f = Factory({"acc1": [Scenario(render="slow"), Scenario(size=(1536, 1024)), Scenario()]})
+    async with running(settings, f) as (client, _):
+        job = await wait_status(client, await post(client, prompt))
+        assert job["status"] == "succeeded" and job["attempts"] == 3
+        sent = [p for p, _ in f.chats["acc1"].prompts]
+        assert len(sent[0]) > 2000 and len(sent[1]) < 900 and sent[1] == sent[2]
+        assert all("A tense dinner" in p and "Output image must be exactly" in p for p in sent)
+
+
+async def test_other_errors_resend_the_same_prompt(settings: Settings) -> None:
+    f = Factory({"acc1": [Scenario(render="error"), Scenario()]})
+    async with running(settings, f) as (client, _):
+        await wait_status(client, await post(client, "A cat sits. " * 200))
+        sent = [p for p, _ in f.chats["acc1"].prompts]
+        assert len(sent) == 2 and sent[0] == sent[1]

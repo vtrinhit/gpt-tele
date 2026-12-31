@@ -34,6 +34,7 @@ ORIGINAL_GONE = "⚠️ Các file ảnh gốc không còn trong bộ nhớ tạm
 REFS = "📎 Đã nhận {n} ảnh tham chiếu. Bạn có thể gửi thêm ảnh hoặc nhắn yêu cầu tạo/chỉnh ảnh."
 TOO_MANY = "Mỗi yêu cầu nhận tối đa 5 ảnh. Bot sẽ dùng các ảnh đầu tiên đã nhận."
 RENDER_ERROR = "Không thể xử lý yêu cầu lúc này. Vui lòng thử lại sau hoặc báo quản trị viên."
+SLOW_ERROR = "❌ Hệ thống phản hồi chậm. Vui lòng thử lại sau."  # bot tự bỏ sau đúng 120 giây
 WRONG_MODE = "Bạn đang ở Chat & Giải Đáp. Hãy bấm Tạo Ảnh để tạo hoặc chỉnh sửa ảnh."
 NEEDS_IMAGE = "Hãy gửi ảnh cần chỉnh sửa. Bot đã giữ yêu cầu của bạn."  # từ 28/12/2026
 # Bot bỏ dấu rồi dò nguyên từ: "them" (tiếng Anh) = "thêm". Đo thật 28/12, chưa chắc đủ danh sách.
@@ -74,7 +75,7 @@ def prompt_of(path: Path | str | bytes) -> str:
 @dataclass
 class Scenario:
     menu: str = "ok"              # ok | silent | maintenance | expired
-    render: str = "image"         # image | error | error_running | policy | silent | vanish | maintenance | restarting
+    render: str = "image"         # image | error | slow | error_running | policy | silent | vanish | maintenance | restarting
     step: float = 0.02            # độ trễ giữa các tin của bot
     work: float = 0.05            # thời gian vẽ
     size: Optional[tuple[int, int]] = None  # None = đúng tỷ lệ ghi trong prompt
@@ -226,8 +227,8 @@ class FakeChat:
         if sc.render == "maintenance":
             self.messages.pop(work.id, None)
             self.bot_says(MAINTENANCE)
-        elif sc.render in ("error", "policy"):
-            self.bot_says(RENDER_ERROR if sc.render == "error" else POLICY)
+        elif sc.render in ("error", "slow", "policy"):
+            self.bot_says({"error": RENDER_ERROR, "slow": SLOW_ERROR, "policy": POLICY}[sc.render])
             await asyncio.sleep(sc.step)
             self.messages.pop(work.id, None)
         elif sc.render == "error_running":  # báo lỗi nhưng vẫn vẽ tiếp rồi gửi ảnh
